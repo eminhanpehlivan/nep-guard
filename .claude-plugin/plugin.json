@@ -1,6 +1,6 @@
 {
   "name": "nep-guard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-trust auto-remediation for Claude Code: finds risky code in skills, plugins and claude.ai connectors, fixes it without breaking the skill, and keeps the fix applied across updates. Powered by NVIDIA SkillSpector.",
   "author": {
     "name": "NEP",
