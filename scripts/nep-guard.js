@@ -135,13 +135,23 @@ function connectorCacheFiles() {
   return Array.isArray(cfg) ? cfg : [];
 }
 
-function inventoryConnectors() {
+// Remote MCP servers from `claude mcp list`: claude.ai connectors and user/project-scope HTTP/SSE servers
+// (e.g. "suno: https://api.suno.com/mcp (HTTP) - ✔ Connected"). Local stdio servers are code on disk and are
+// scanned as skill sources instead; plugin servers belong to their plugin.
+function parseMcpList(stdout) {
   const by = {};
-  const r = cp.spawnSync('claude', ['mcp', 'list'], { encoding: 'utf8', timeout: 240000, windowsHide: true, shell: true, env: { ...process.env, MCP_TIMEOUT: '60000' } });
-  for (const line of String(r.stdout || '').split(/\r?\n/)) {
-    const m = line.match(/^claude\.ai (.+?): (\S+) - (.*)$/);
-    if (m) by[m[1]] = { name: m[1], url: m[2], status: m[3].trim(), tools: [] };
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    let m = line.match(/^claude\.ai (.+?): (\S+) - (.*)$/);
+    if (m) { by[m[1]] = { name: m[1], url: m[2], status: m[3].trim(), tools: [] }; continue; }
+    m = line.match(/^(?!plugin:)([^:\s][^:]*): (https?:\/\/\S+) \((?:HTTP|SSE)\) - (.*)$/i);
+    if (m) by[m[1]] = { name: m[1], url: m[2], status: m[3].trim(), tools: [], scope: 'user' };
   }
+  return by;
+}
+
+function inventoryConnectors() {
+  const r = cp.spawnSync('claude', ['mcp', 'list'], { encoding: 'utf8', timeout: 240000, windowsHide: true, shell: true, env: { ...process.env, MCP_TIMEOUT: '60000' } });
+  const by = parseMcpList(r.stdout);
   for (const c of connectorCacheFiles()) {
     const e = by[c.name] || (by[c.name] = { name: c.name, url: c.url, status: 'desktop-cache', tools: [] });
     e.uuid = c.uuid;
@@ -165,10 +175,10 @@ function scanConnectors() {
   const next = {};
   for (const c of inventoryConnectors()) {
     const s = connectorSig(c), old = prev[c.name];
-    if (old && old.sig === s) { next[c.name] = { ...old, url: c.url, status: c.status, uuid: c.uuid || old.uuid }; continue; }
+    if (old && old.sig === s) { next[c.name] = { ...old, url: c.url, status: c.status, uuid: c.uuid || old.uuid, scope: c.scope }; continue; }
     const rep = scan([connectorManifest(c)]);
     next[c.name] = {
-      sig: s, url: c.url, status: c.status, uuid: c.uuid, tools: c.tools.length,
+      sig: s, url: c.url, status: c.status, uuid: c.uuid, scope: c.scope, tools: c.tools.length,
       severity: rep?.risk_assessment?.severity || 'ERROR', risk: rep?.risk_assessment?.score, findings: (rep?.issues || []).length,
       scannedAt: new Date().toISOString(), reviewedSig: old?.reviewedSig, reviewNote: old?.reviewNote, blocked: old?.blocked,
     };
@@ -186,14 +196,18 @@ function reviewConnector(name, note) {
   return `reviewed connector ${name}`;
 }
 
-const denyNames = (name, uuid) => [`mcp__claude_ai_${name.replace(/[^A-Za-z0-9_-]/g, '_')}`, ...(uuid ? [`mcp__${uuid}`] : [])];
+const denyNames = (name, uuid, scope) => {
+  const n = name.replace(/[^A-Za-z0-9_-]/g, '_');
+  if (scope === 'user') return [`mcp__${n}`];
+  return [`mcp__claude_ai_${n}`, ...(uuid ? [`mcp__${uuid}`] : [])];
+};
 
 function blockConnector(name, reason) {
   const st = readJson(F.state, {});
   const sp = path.join(CLAUDE, 'settings.json');
   const s = readJson(sp, {});
   s.permissions ||= {}; s.permissions.deny ||= [];
-  const add = denyNames(name, st.connectors?.[name]?.uuid).filter(d => !s.permissions.deny.includes(d));
+  const add = denyNames(name, st.connectors?.[name]?.uuid, st.connectors?.[name]?.scope).filter(d => !s.permissions.deny.includes(d));
   s.permissions.deny.push(...add);
   if (fs.existsSync(sp)) fs.copyFileSync(sp, sp + '.bak-nep-guard');
   writeJson(sp, s);
@@ -384,5 +398,5 @@ function run(mode, args = []) {
   }
 }
 
-module.exports = { run, isInstallEvent, dirHash, isReviewed, policyText, sig, connectorSig, denyNames };
+module.exports = { run, isInstallEvent, dirHash, isReviewed, policyText, sig, connectorSig, denyNames, parseMcpList };
 if (require.main === module) run(process.argv[2], process.argv.slice(3));

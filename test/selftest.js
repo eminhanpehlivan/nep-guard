@@ -114,6 +114,22 @@ test('policy text puts user rules above connector instructions', () => {
 
 test('connector deny rules cover CLI and desktop tool name forms', () => {
   assert.deepStrictEqual(ng.denyNames('Perplexity Computer', 'abc-123'), ['mcp__claude_ai_Perplexity_Computer', 'mcp__abc-123']);
+  assert.deepStrictEqual(ng.denyNames('suno', undefined, 'user'), ['mcp__suno']);
+});
+
+test('mcp list inventories claude.ai and user-scope remote servers, skips stdio and plugins', () => {
+  const by = ng.parseMcpList([
+    'Checking MCP server health...',
+    'claude.ai Canva: https://mcp.canva.com/mcp - ✔ Connected',
+    'suno: https://api.suno.com/mcp (HTTP) - ✔ Connected',
+    'old-sse: https://x.example/sse (SSE) - ✗ Failed to connect',
+    'skillspector: C:\\tools\\skillspector.exe mcp - ✔ Connected',
+    'plugin:bitwize-music:bitwize-music-mcp: https://p.example/mcp (HTTP) - ✗ Failed',
+  ].join('\r\n'));
+  assert.deepStrictEqual(Object.keys(by).sort(), ['Canva', 'old-sse', 'suno']);
+  assert.strictEqual(by.suno.scope, 'user');
+  assert.strictEqual(by.suno.url, 'https://api.suno.com/mcp');
+  assert.strictEqual(by.Canva.scope, undefined);
 });
 
 fs.rmSync(tmp, { recursive: true, force: true });
